@@ -22,6 +22,7 @@
 
 namespace {
 Real temperature_hot;
+Real reservoir_pressure;
 bool reflect_normal_velocity;
 
 void ThermalZBoundaries(Mesh *pm) {
@@ -54,6 +55,41 @@ void ThermalZBoundaries(Mesh *pm) {
         for (int n = 0; n < nvar; ++n) u(m, n, ghost, j, i) = u(m, n, source, j, i);
         if (reflect) u(m, IM3, ghost, j, i) *= -1.0;
       }
+    });
+  }
+}
+
+void PeriodicVelocityReservoirs(Mesh *pm) {
+  auto *pack = pm->pmb_pack;
+  const auto &in = pm->mb_indcs;
+  const auto u = pack->phydro->u0;
+  const auto flags = pack->pmb->mb_bcs.d_view;
+  const int scalar = pack->phydro->nhydro;
+  const Real eint = reservoir_pressure/(pack->phydro->peos->eos_data.gamma - 1.0);
+  const int ng = in.ng;
+
+  for (int side = 0; side < 2; ++side) {
+    const bool bottom = side == 0;
+    const auto face = bottom ? BoundaryFace::inner_x3 : BoundaryFace::outer_x3;
+    const int edge = bottom ? in.ks : in.ke;
+    const int outward = bottom ? -1 : 1;
+    const Real temperature = bottom ? trml::trml_cooling.temperature_cold : temperature_hot;
+    const Real density = reservoir_pressure/temperature;
+    par_for("trml_periodic_velocity_reservoir", DevExeSpace(), 0, pack->nmb_thispack-1,
+            0, ng-1, 0, in.nx2+2*ng-1, 0, in.nx1+2*ng-1,
+            KOKKOS_LAMBDA(int m, int g, int j, int i) {
+      if (flags(m, face) != BoundaryFlag::periodic) return;
+      const int k = edge + outward*(g+1);
+      // Retain the velocities from the opposite face's periodic halo exchange.
+      const Real ratio = density/u(m, IDN, k, j, i);
+      u(m, IDN, k, j, i) = density;
+      u(m, IM1, k, j, i) *= ratio;
+      u(m, IM2, k, j, i) *= ratio;
+      u(m, IM3, k, j, i) *= ratio;
+      u(m, IEN, k, j, i) = eint + 0.5*(SQR(u(m, IM1, k, j, i)) +
+                                       SQR(u(m, IM2, k, j, i)) +
+                                       SQR(u(m, IM3, k, j, i)))/density;
+      u(m, scalar, k, j, i) = bottom ? density : 0.0;
     });
   }
 }
@@ -103,8 +139,16 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     trml::TRMLInputError("TRML_driven requires periodic x and y faces");
   }
 
-  if (bc[BoundaryFace::inner_x3] == BoundaryFlag::user &&
-      bc[BoundaryFace::outer_x3] == BoundaryFlag::user) {
+  const bool periodic_z = bc[BoundaryFace::inner_x3] == BoundaryFlag::periodic &&
+                          bc[BoundaryFace::outer_x3] == BoundaryFlag::periodic;
+  const bool thermal_z = bc[BoundaryFace::inner_x3] == BoundaryFlag::user &&
+                         bc[BoundaryFace::outer_x3] == BoundaryFlag::user;
+  const bool periodic_velocity =
+      pin->GetOrAddBoolean("problem", "periodic_velocity_reservoirs", false);
+  if (periodic_velocity && !periodic_z) {
+    trml::TRMLInputError("periodic velocity reservoirs require two periodic z faces");
+  }
+  if (thermal_z || periodic_velocity) {
     if (!restart || !pin->GetBoolean("cooling", "enabled") ||
         pin->GetString("cooling", "cooling_model") != "user") {
       trml::TRMLInputError("thermal z boundaries require a restart with TRML cooling enabled");
@@ -114,8 +158,17 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     if (!std::isfinite(temperature_hot) || temperature_hot <= trml::trml_cooling.cutoff) {
       trml::TRMLInputError("hot wall temperature must be above the cooling cutoff");
     }
-    reflect_normal_velocity = pin->GetOrAddBoolean("problem", "reflect_normal_velocity", true);
-    user_bcs_func = ThermalZBoundaries;
+    if (periodic_velocity) {
+      reservoir_pressure = pin->GetReal("problem", "trml_reservoir_pressure");
+      if (!std::isfinite(reservoir_pressure) || reservoir_pressure <= 0.0) {
+        trml::TRMLInputError("reservoir pressure must be finite and positive");
+      }
+      user_bcs = true;
+      user_bcs_func = PeriodicVelocityReservoirs;
+    } else {
+      reflect_normal_velocity = pin->GetOrAddBoolean("problem", "reflect_normal_velocity", true);
+      user_bcs_func = ThermalZBoundaries;
+    }
     if (!pin->GetOrAddBoolean("problem", "trml_bottom_layer_inserted", false)) {
       InsertBottomLayer(pm, pin->GetReal("problem", "trml_layer_thickness"));
       pin->SetBoolean("problem", "trml_bottom_layer_inserted", true);
@@ -126,9 +179,9 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     return;
   }
 
-  if (bc[BoundaryFace::inner_x3] != BoundaryFlag::reflect ||
-      bc[BoundaryFace::outer_x3] != BoundaryFlag::reflect) {
-    trml::TRMLInputError("set both z faces to reflecting for spin-up or user for cooling");
+  if (!periodic_z && (bc[BoundaryFace::inner_x3] != BoundaryFlag::reflect ||
+                      bc[BoundaryFace::outer_x3] != BoundaryFlag::reflect)) {
+    trml::TRMLInputError("use two reflecting or periodic z faces for spin-up");
   }
   if (restart) return;
 

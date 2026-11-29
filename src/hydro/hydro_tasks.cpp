@@ -402,15 +402,14 @@ TaskStatus Hydro::RecvU_Shr(Driver *pdrive, int stage) {
 //! \brief Wrapper task list function to call functions that set physical and user BCs,
 
 TaskStatus Hydro::ApplyPhysicalBCs(Driver *pdrive, int stage) {
-  // do not apply BCs if domain is strictly periodic
-  if (pmy_pack->pmesh->strictly_periodic) return TaskStatus::complete;
-
   // Step 3: apply physical BCs to the fine array. This is called *after* prolongation,
   //         so that the corner ghost zones between a coarse neighbor and a physical
   //         boundary read valid data.
-  pbval_u->HydroBCs((pmy_pack), (pbval_u->u_in), u0);
+  if (!pmy_pack->pmesh->strictly_periodic) {
+    pbval_u->HydroBCs((pmy_pack), (pbval_u->u_in), u0);
+  }
 
-  // user BCs
+  // An explicitly enrolled user BC may also modify already exchanged periodic ghosts.
   if (pmy_pack->pmesh->pgen->user_bcs) {
     (pmy_pack->pmesh->pgen->user_bcs_func)(pmy_pack->pmesh);
   }

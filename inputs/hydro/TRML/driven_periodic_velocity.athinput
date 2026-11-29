@@ -1,0 +1,40 @@
+# Experimental reservoirs with periodic velocity and fixed ghost thermodynamics.
+# Run driven_spinup.athinput with mesh/ix3_bc=periodic mesh/ox3_bc=periodic.
+# Continue the spin-up with -r <spinup checkpoint> -i driven_periodic_velocity.athinput.
+# The ghosts retain the exchanged velocity and get density P_reservoir/T_phase.
+# The two z faces have independent fluxes, so box mass and energy can change.
+
+<job>
+basename = trml_driven_periodic_velocity
+
+<mesh>
+ix3_bc = periodic
+ox3_bc = periodic
+
+<time>
+tlim = 31.50991560  # four turnover times after handoff
+
+<problem>
+periodic_velocity_reservoirs = true
+trml_reservoir_pressure = 0.6
+trml_layer_thickness = 0.125
+trml_temperature_cold = 0.012  # code P/rho
+trml_temperature_hot = 0.6
+trml_cutoff_over_cold = 3.16227766016838
+trml_beta = 0.0
+trml_t_cool_min = 0.2688739451  # driving wavelength / (20 * measured hot v_rms)
+
+<cooling>
+enabled = true
+cooling_model = user
+integrator = explicit
+timestep = true
+timestep_factor = 0.25
+history = true
+
+<output4>
+file_type = bin
+variable = hydro_w
+id = xz
+slice_x2 = 0.0
+dt = 0.8333333333
