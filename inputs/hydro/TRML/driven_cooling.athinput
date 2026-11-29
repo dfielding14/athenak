@@ -1,0 +1,38 @@
+# Continue the spin-up with -r <spinup checkpoint> -i driven_cooling.athinput.
+# Override problem/reflect_normal_velocity=false to copy the edge state at both z faces.
+# The restart keeps the forcing state and seeds a pressure-matched bottom layer once.
+# One active cell layer at each z face is held at the respective phase temperature.
+
+<job>
+basename = trml_driven_cooling
+
+<mesh>
+ix3_bc = user
+ox3_bc = user
+
+<time>
+tlim = 31.57343974  # four turnover times after handoff
+
+<problem>
+reflect_normal_velocity = true
+trml_layer_thickness = 0.125
+trml_temperature_cold = 0.012  # code P/rho
+trml_temperature_hot = 0.6
+trml_cutoff_over_cold = 3.16227766016838
+trml_beta = 0.0
+trml_t_cool_min = 0.2696679968  # driving wavelength / (20 * measured hot v_rms)
+
+<cooling>
+enabled = true
+cooling_model = user
+integrator = explicit
+timestep = true
+timestep_factor = 0.25
+history = true
+
+<output4>
+file_type = bin
+variable = hydro_w
+id = xz
+slice_x2 = 0.0
+dt = 0.8333333333

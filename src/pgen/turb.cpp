@@ -5,7 +5,6 @@
 //========================================================================================
 //! \file turb.cpp
 //  \brief Problem generator for turbulence
-#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iostream> // cout
@@ -17,80 +16,26 @@
 #include "eos/eos.hpp"
 #include "hydro/hydro.hpp"
 #include "mhd/mhd.hpp"
-#include "srcterms/cooling.hpp"
 #include "pgen.hpp"
+#include "trml_utils.hpp"
 
 
 // User-defined history functions
 void TurbulentHistory(HistoryData *pdata, Mesh *pm);
 
 namespace {
-struct TRMLCoolingData {
-  Real temperature_cold, cutoff, t_cool_min, beta;
-};
-
-TRMLCoolingData trml_cooling;
-
-[[noreturn]] void TRMLInputError(const char *message) {
-  std::cerr << "### FATAL ERROR in turb TRML setup: " << message << std::endl;
-  std::exit(EXIT_FAILURE);
-}
-
-void TRMLCooling(MeshBlockPack *pack, const DvceArray5D<Real> &w0, const EOS_Data &eos,
-                 const cooling::RuntimeData &, Real bdt, Real history_bdt,
-                 DvceArray5D<Real> &u0, Real &gross_energy, Real &net_energy) {
-  if (bdt == 0.0) return;
-  const auto &in = pack->pmesh->mb_indcs;
-  const auto size = pack->pmb->mb_size.d_view;
-  const auto data = trml_cooling;
-  const Real gm1 = eos.gamma - 1.0;
-  const Real step = bdt/data.t_cool_min;
-  const Real reference_temperature = data.beta > 0.0 ? data.temperature_cold : data.cutoff;
-  const auto policy = Kokkos::MDRangePolicy<DevExeSpace, Kokkos::Rank<4>>(
-      {0, in.ks, in.js, in.is}, {pack->nmb_thispack, in.ke+1, in.je+1, in.ie+1});
-  Real removed;
-  Kokkos::parallel_reduce("turb_trml_cooling", policy,
-      KOKKOS_LAMBDA(int m, int k, int j, int i, Real &sum) {
-        const Real rho = w0(m, IDN, k, j, i);
-        const Real eint = w0(m, IEN, k, j, i);
-        const Real temperature = gm1*eint/rho;
-        if (temperature <= data.temperature_cold || temperature > data.cutoff) return;
-
-        // Analytic fixed-density update from simple_TRML, with a cold floor.
-        Real next_eint;
-        if (data.beta == 0.0) {
-          next_eint = eint*exp(-step);
-        } else {
-          const Real factor = 1.0 - data.beta*step*
-                                    pow(temperature/reference_temperature, -data.beta);
-          next_eint = factor > 0.0 ? eint*pow(factor, 1.0/data.beta) : 0.0;
-        }
-        const Real loss = eint - fmax(next_eint, rho*data.temperature_cold/gm1);
-        u0(m, IEN, k, j, i) -= loss;
-        const auto &block = size(m);
-        sum += loss*block.dx1*block.dx2*block.dx3;
-      }, Kokkos::Sum<Real>(removed));
-  gross_energy = net_energy = removed*(history_bdt/bdt);
-}
-
-void TRMLCoolingTimestep(MeshBlockPack *, const DvceArray5D<Real> &, const EOS_Data &,
-                         const cooling::RuntimeData &, const cooling::TimestepData &data,
-                         Real &dtnew) {
-  dtnew = std::min(dtnew, data.factor*trml_cooling.t_cool_min);
-}
-
 void InsertTRMLSlab(Mesh *pm, Real half_width, Real temperature_cold) {
   auto *pack = pm->pmb_pack;
   auto *hydro = pack->phydro;
   if (!pm->three_d || !pm->strictly_periodic || pm->multilevel || hydro->nscalars != 1) {
-    TRMLInputError("slab insertion requires a uniform 3D periodic mesh with one scalar");
+    trml::TRMLInputError("slab insertion requires a uniform 3D periodic mesh with one scalar");
   }
   const auto &box = pm->mesh_size;
   const Real center = 0.5*(box.x3min + box.x3max);
   const Real half_box = 0.5*(box.x3max - box.x3min);
   const Real dx3 = 2.0*half_box/pm->mesh_indcs.nx3;
   if (half_width < dx3 || half_width + dx3 >= half_box) {
-    TRMLInputError("slab half-width must span at least one cell and fit inside the box");
+    trml::TRMLInputError("slab half-width must span at least one cell and fit inside the box");
   }
   const auto in = pm->mb_indcs;
   const auto size = pack->pmb->mb_size.d_view;
@@ -105,20 +50,7 @@ void InsertTRMLSlab(Mesh *pm, Real half_width, Real temperature_cold) {
     const Real s = fmin(1.0, fmax(0.0, (half_width + dx3 - fabs(z-center))/(2.0*dx3)));
     if (s == 0.0) return;
     const Real weight = s*s*(3.0 - 2.0*s);
-    const Real rho = u(m, IDN, k, j, i);
-    const Real kinetic = 0.5*(SQR(u(m, IM1, k, j, i)) + SQR(u(m, IM2, k, j, i)) +
-                              SQR(u(m, IM3, k, j, i)))/rho;
-    const Real eint = u(m, IEN, k, j, i) - kinetic;
-    const Real seed = weight*gm1*eint/temperature_cold;
-    const Real density = (1.0-weight)*rho + seed;
-    const Real ratio = density/rho;
-    // Preserve pressure and each velocity component while replacing the gas.
-    u(m, IDN, k, j, i) = density;
-    u(m, IM1, k, j, i) *= ratio;
-    u(m, IM2, k, j, i) *= ratio;
-    u(m, IM3, k, j, i) *= ratio;
-    u(m, IEN, k, j, i) = eint + kinetic*ratio;
-    u(m, scalar, k, j, i) = seed;
+    trml::InsertColdMaterial(u, m, k, j, i, scalar, gm1, temperature_cold, weight);
   });
 }
 }  // namespace
@@ -133,27 +65,13 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   auto &indcs = pmy_mesh_->mb_indcs;
 
   if (pin->DoesParameterExist("problem", "trml_t_cool_min")) {
-    auto *hydro = pmbp->phydro;
-    if (hydro == nullptr || pmbp->pmhd != nullptr || !hydro->peos->eos_data.is_ideal) {
-      TRMLInputError("TRML cooling requires ideal hydro");
-    }
-    const Real cold = pin->GetReal("problem", "trml_temperature_cold");
-    const Real cutoff = cold*pin->GetOrAddReal("problem", "trml_cutoff_over_cold", 20.0);
-    const Real t_cool_min = pin->GetReal("problem", "trml_t_cool_min");
-    const Real beta = pin->GetOrAddReal("problem", "trml_beta", 0.0);
-    if (!std::isfinite(cold) || !std::isfinite(cutoff) || !std::isfinite(t_cool_min) ||
-        !std::isfinite(beta) || cold <= 0.0 || cold < hydro->peos->eos_data.tfloor ||
-        cutoff <= cold || t_cool_min <= 0.0) {
-      TRMLInputError("invalid cold temperature, cooling cutoff, cooling time, or beta");
-    }
-    trml_cooling = {cold, cutoff, t_cool_min, beta};
-    user_cooling_func = TRMLCooling;
-    user_cooling_timestep_func = TRMLCoolingTimestep;
+    trml::ConfigureCooling(this, pin, pmbp);
+    const Real cold = trml::trml_cooling.temperature_cold;
 
     if (pin->DoesParameterExist("problem", "trml_slab_half_width")) {
       const Real width = pin->GetReal("problem", "trml_slab_half_width");
       if (!std::isfinite(width) || width < 0.0 || (width > 0.0 && !restart)) {
-        TRMLInputError("a positive slab half-width can only be provided on restart");
+        trml::TRMLInputError("a positive slab half-width can only be provided on restart");
       }
       if (width > 0.0 && !pin->GetOrAddBoolean("problem", "trml_slab_inserted", false)) {
         InsertTRMLSlab(pmy_mesh_, width, cold);

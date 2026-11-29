@@ -1,0 +1,77 @@
+# Build with -DPROBLEM=TRML_driven and spin up adiabatically with reflecting z faces.
+# The forcing peak wavelength is 0.5. The target v_rms of 0.1 gives a turnover time of 5.
+# For higher resolution keep equal cell widths and choose MeshBlocks for the rank count.
+
+<job>
+basename = trml_driven_spinup
+
+<mesh>
+nghost = 3
+nx1 = 32
+x1min = -0.5
+x1max = 0.5
+ix1_bc = periodic
+ox1_bc = periodic
+nx2 = 32
+x2min = -0.5
+x2max = 0.5
+ix2_bc = periodic
+ox2_bc = periodic
+nx3 = 128
+x3min = -2.0
+x3max = 2.0
+ix3_bc = reflect
+ox3_bc = reflect
+
+<meshblock>
+nx1 = 16
+nx2 = 16
+nx3 = 64
+
+<time>
+evolution = dynamic
+integrator = rk2
+cfl_number = 0.3
+tlim = 10.0
+ndiag = 200
+
+<hydro>
+eos = ideal
+gamma = 1.6666666666666667
+reconstruct = plm
+rsolver = hllc
+nscalars = 1
+fofc = true
+dfloor = 1.0e-4
+pfloor = 1.0e-5
+
+<problem>
+d_n = 1.0
+
+<turb_driving>
+turb_flag = 2
+tcorr = 5.0
+dt_update = 0.08333333333
+normalization = edot
+dedt = 0.00054
+nlow = 1
+nhigh = 3
+npeak = 2
+spectrum = parabolic
+sol_fraction = 1.0
+rseed = 2718
+
+<output1>
+file_type = hst
+data_format = %24.16e
+dt = 0.2
+
+<output2>
+file_type = bin
+variable = hydro_w
+id = prim
+dt = 0.8333333333
+
+<output3>
+file_type = rst
+dt = 5.0
