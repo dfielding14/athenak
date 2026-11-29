@@ -94,6 +94,37 @@ void PeriodicVelocityReservoirs(Mesh *pm) {
   }
 }
 
+void HotTopReservoir(Mesh *pm) {
+  auto *pack = pm->pmb_pack;
+  const auto &in = pm->mb_indcs;
+  const auto u = pack->phydro->u0;
+  const auto flags = pack->pmb->mb_bcs.d_view;
+  const int scalar = pack->phydro->nhydro;
+  const Real density = reservoir_pressure/temperature_hot;
+  const Real eint = reservoir_pressure/(pack->phydro->peos->eos_data.gamma - 1.0);
+  const int ng = in.ng;
+  const int ke = in.ke;
+  par_for("trml_hot_top_reservoir", DevExeSpace(), 0, pack->nmb_thispack-1,
+          0, in.nx2+2*ng-1, 0, in.nx1+2*ng-1,
+          KOKKOS_LAMBDA(int m, int j, int i) {
+    if (flags(m, BoundaryFace::outer_x3) != BoundaryFlag::user) return;
+    const Real ratio = density/u(m, IDN, ke, j, i);
+    const Real mx = ratio*u(m, IM1, ke, j, i);
+    const Real my = ratio*u(m, IM2, ke, j, i);
+    // The Riemann solver sets the normal flux against a stationary hot reservoir.
+    const Real energy = eint + 0.5*(SQR(mx) + SQR(my))/density;
+    for (int g = 1; g <= ng; ++g) {
+      const int k = ke + g;
+      u(m, IDN, k, j, i) = density;
+      u(m, IM1, k, j, i) = mx;
+      u(m, IM2, k, j, i) = my;
+      u(m, IM3, k, j, i) = 0.0;
+      u(m, IEN, k, j, i) = energy;
+      u(m, scalar, k, j, i) = 0.0;
+    }
+  });
+}
+
 void InsertBottomLayer(Mesh *pm, Real thickness) {
   auto *pack = pm->pmb_pack;
   const auto in = pm->mb_indcs;
@@ -143,12 +174,14 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
                           bc[BoundaryFace::outer_x3] == BoundaryFlag::periodic;
   const bool thermal_z = bc[BoundaryFace::inner_x3] == BoundaryFlag::user &&
                          bc[BoundaryFace::outer_x3] == BoundaryFlag::user;
+  const bool hot_top = bc[BoundaryFace::inner_x3] == BoundaryFlag::reflect &&
+                       bc[BoundaryFace::outer_x3] == BoundaryFlag::user;
   const bool periodic_velocity =
       pin->GetOrAddBoolean("problem", "periodic_velocity_reservoirs", false);
   if (periodic_velocity && !periodic_z) {
     trml::TRMLInputError("periodic velocity reservoirs require two periodic z faces");
   }
-  if (thermal_z || periodic_velocity) {
+  if (thermal_z || periodic_velocity || hot_top) {
     if (!restart || !pin->GetBoolean("cooling", "enabled") ||
         pin->GetString("cooling", "cooling_model") != "user") {
       trml::TRMLInputError("thermal z boundaries require a restart with TRML cooling enabled");
@@ -158,13 +191,17 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     if (!std::isfinite(temperature_hot) || temperature_hot <= trml::trml_cooling.cutoff) {
       trml::TRMLInputError("hot wall temperature must be above the cooling cutoff");
     }
-    if (periodic_velocity) {
+    if (periodic_velocity || hot_top) {
       reservoir_pressure = pin->GetReal("problem", "trml_reservoir_pressure");
       if (!std::isfinite(reservoir_pressure) || reservoir_pressure <= 0.0) {
         trml::TRMLInputError("reservoir pressure must be finite and positive");
       }
+    }
+    if (periodic_velocity) {
       user_bcs = true;
       user_bcs_func = PeriodicVelocityReservoirs;
+    } else if (hot_top) {
+      user_bcs_func = HotTopReservoir;
     } else {
       reflect_normal_velocity = pin->GetOrAddBoolean("problem", "reflect_normal_velocity", true);
       user_bcs_func = ThermalZBoundaries;
