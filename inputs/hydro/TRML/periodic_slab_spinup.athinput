@@ -1,0 +1,76 @@
+# Build with -DPROBLEM=turb. Continue the final checkpoint with periodic_slab_cooling.
+# The forcing peak has wavelength 0.5. At v_rms=1/3 the nominal turnover time is 1.5.
+
+<job>
+basename = trml_spinup
+
+<mesh>
+nghost = 3
+nx1 = 32
+x1min = -0.5
+x1max = 0.5
+ix1_bc = periodic
+ox1_bc = periodic
+nx2 = 32
+x2min = -0.5
+x2max = 0.5
+ix2_bc = periodic
+ox2_bc = periodic
+nx3 = 64
+x3min = -1.0
+x3max = 1.0
+ix3_bc = periodic
+ox3_bc = periodic
+
+<meshblock>
+nx1 = 16
+nx2 = 16
+nx3 = 32
+
+<time>
+evolution = dynamic
+integrator = rk2
+cfl_number = 0.3
+tlim = 3.0
+ndiag = 50
+
+<hydro>
+eos = ideal
+gamma = 1.6666666666666667
+reconstruct = plm
+rsolver = hllc
+nscalars = 1
+fofc = true
+dfloor = 1.0e-4
+pfloor = 1.0e-5
+
+<problem>
+d_n = 1.0
+
+<turb_driving>
+turb_flag = 2
+tcorr = 1.5
+dt_update = 0.025
+normalization = edot
+dedt = 0.024
+nlow = 1
+nhigh = 3
+npeak = 2
+spectrum = parabolic
+sol_fraction = 1.0
+rseed = 2718
+
+<output1>
+file_type = hst
+data_format = %24.16e
+dt = 0.05
+
+<output2>
+file_type = bin
+variable = hydro_w
+id = prim
+dt = 0.25
+
+<output3>
+file_type = rst
+dt = 1.5

@@ -1,0 +1,23 @@
+# Use with -r <spinup checkpoint> -i periodic_slab_cooling.athinput.
+# tlim is absolute. A saved flag prevents inserting again on subsequent restarts.
+
+<job>
+basename = trml_slab
+
+<time>
+tlim = 9.0
+
+<problem>
+trml_slab_half_width = 0.0625
+trml_temperature_cold = 0.012  # code P/rho
+trml_cutoff_over_cold = 20.0
+trml_beta = 0.0
+trml_t_cool_min = 0.3764391  # 0.5/(4*v_rms) using v_rms at the pilot handoff
+
+<cooling>
+enabled = true
+cooling_model = user
+integrator = explicit
+timestep = true
+timestep_factor = 0.25
+history = true
