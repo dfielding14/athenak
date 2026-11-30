@@ -1,0 +1,85 @@
+# Build with -DPROBLEM=TRML_isothermal_scalar. Spin up with the defaults below.
+# Restart from the spin-up checkpoint with problem/trml_seed_and_cool=true.
+# Set time/tlim for the cooling run and trml_t_cool_min from the measured turnover time.
+# Continue seeded runs from their checkpoints without rereading this spin-up input.
+# Set hydro/nscalars before spin-up. For multiple scalars, set trml_t_cool_min_list
+# on restart to space-separated cooling times in code units, ordered by s_00, s_01, ...
+# Each scalar has cold = 1/trml_chi and hot = 1.
+
+<job>
+basename = trml_isothermal_scalar
+
+<mesh>
+nghost = 3
+nx1 = 32
+x1min = -0.5
+x1max = 0.5
+ix1_bc = periodic
+ox1_bc = periodic
+nx2 = 32
+x2min = -0.5
+x2max = 0.5
+ix2_bc = periodic
+ox2_bc = periodic
+nx3 = 64
+x3min = -1.0
+x3max = 1.0
+ix3_bc = reflect
+ox3_bc = reflect
+
+<meshblock>
+nx1 = 16
+nx2 = 16
+nx3 = 32
+
+<time>
+evolution = dynamic
+integrator = rk2
+cfl_number = 0.3
+tlim = 10.0
+ndiag = 200
+
+<hydro>
+eos = isothermal
+iso_sound_speed = 1.0
+reconstruct = plm
+rsolver = hlle
+nscalars = 1
+dfloor = 1.0e-4
+
+<problem>
+trml_seed_and_cool = false
+trml_chi = 50.0
+trml_layer_thickness = 0.125
+trml_cutoff_over_cold = 3.16227766016838
+trml_t_cool_min = 0.25  # nominal turnover time 5, divided by 20
+trml_t_cool_min_list = none  # used instead of trml_t_cool_min when nscalars > 1
+trml_beta = 0.0
+
+<turb_driving>
+turb_flag = 2
+tcorr = 5.0
+dt_update = 0.08333333333
+normalization = edot
+dedt = 0.001  # target RMS Mach about 0.1 in the isothermal pilot
+nlow = 1
+nhigh = 3
+npeak = 2
+spectrum = parabolic
+sol_fraction = 1.0
+rseed = 2718
+
+<output1>
+file_type = hst
+data_format = %24.16e
+dt = 0.2
+
+<output2>
+file_type = bin
+variable = hydro_w
+id = prim
+dt = 0.8333333333
+
+<output3>
+file_type = rst
+dt = 5.0

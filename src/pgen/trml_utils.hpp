@@ -31,6 +31,30 @@ inline TRMLCoolingData trml_cooling;
   std::exit(EXIT_FAILURE);
 }
 
+KOKKOS_INLINE_FUNCTION
+Real CooledQuantity(Real quantity, Real temperature, Real floor, Real bdt,
+                    const TRMLCoolingData &data) {
+  if (temperature <= data.temperature_cold || temperature > data.cutoff) return quantity;
+
+  // Analytic fixed-density update from simple_TRML, with a cold floor.
+  const Real step = bdt/data.t_cool_min;
+  Real next;
+  if (data.beta == 0.0) {
+    next = quantity*exp(-step);
+  } else {
+    const Real reference = data.beta > 0.0 ? data.temperature_cold : data.cutoff;
+    const Real factor = 1.0 - data.beta*step*pow(temperature/reference, -data.beta);
+    next = factor > 0.0 ? quantity*pow(factor, 1.0/data.beta) : 0.0;
+  }
+  return fmax(next, floor);
+}
+
+KOKKOS_INLINE_FUNCTION
+Real CooledInternalEnergy(Real eint, Real rho, Real gm1, Real bdt,
+                          const TRMLCoolingData &data) {
+  return CooledQuantity(eint, gm1*eint/rho, rho*data.temperature_cold/gm1, bdt, data);
+}
+
 inline void TRMLCooling(MeshBlockPack *pack, const DvceArray5D<Real> &w0, const EOS_Data &eos,
                         const cooling::RuntimeData &, Real bdt, Real history_bdt,
                         DvceArray5D<Real> &u0, Real &gross_energy, Real &net_energy) {
@@ -39,8 +63,6 @@ inline void TRMLCooling(MeshBlockPack *pack, const DvceArray5D<Real> &w0, const 
   const auto size = pack->pmb->mb_size.d_view;
   const auto data = trml_cooling;
   const Real gm1 = eos.gamma - 1.0;
-  const Real step = bdt/data.t_cool_min;
-  const Real reference_temperature = data.beta > 0.0 ? data.temperature_cold : data.cutoff;
   const auto policy = Kokkos::MDRangePolicy<DevExeSpace, Kokkos::Rank<4>>(
       {0, in.ks, in.js, in.is}, {pack->nmb_thispack, in.ke+1, in.je+1, in.ie+1});
   Real removed;
@@ -48,19 +70,8 @@ inline void TRMLCooling(MeshBlockPack *pack, const DvceArray5D<Real> &w0, const 
       KOKKOS_LAMBDA(int m, int k, int j, int i, Real &sum) {
         const Real rho = w0(m, IDN, k, j, i);
         const Real eint = w0(m, IEN, k, j, i);
-        const Real temperature = gm1*eint/rho;
-        if (temperature <= data.temperature_cold || temperature > data.cutoff) return;
-
-        // Analytic fixed-density update from simple_TRML, with a cold floor.
-        Real next_eint;
-        if (data.beta == 0.0) {
-          next_eint = eint*exp(-step);
-        } else {
-          const Real factor = 1.0 - data.beta*step*
-                                    pow(temperature/reference_temperature, -data.beta);
-          next_eint = factor > 0.0 ? eint*pow(factor, 1.0/data.beta) : 0.0;
-        }
-        const Real loss = eint - fmax(next_eint, rho*data.temperature_cold/gm1);
+        const Real loss = eint - CooledInternalEnergy(eint, rho, gm1, bdt, data);
+        if (loss == 0.0) return;
         u0(m, IEN, k, j, i) -= loss;
         const auto &block = size(m);
         sum += loss*block.dx1*block.dx2*block.dx3;
