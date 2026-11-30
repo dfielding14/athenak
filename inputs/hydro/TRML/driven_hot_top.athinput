@@ -16,6 +16,7 @@ tlim = 31.57343974  # four turnover times after handoff
 <problem>
 trml_reservoir_pressure = 0.6
 trml_layer_thickness = 0.125
+trml_seed_preserve_momentum = true  # false preserves the pre-insertion velocity
 trml_temperature_cold = 0.012  # code P/rho
 trml_temperature_hot = 0.6
 trml_cutoff_over_cold = 3.16227766016838

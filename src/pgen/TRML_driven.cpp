@@ -125,7 +125,7 @@ void HotTopReservoir(Mesh *pm) {
   });
 }
 
-void InsertBottomLayer(Mesh *pm, Real thickness) {
+void InsertBottomLayer(Mesh *pm, Real thickness, bool preserve_momentum) {
   auto *pack = pm->pmb_pack;
   const auto in = pm->mb_indcs;
   const auto u = pack->phydro->u0;
@@ -145,7 +145,10 @@ void InsertBottomLayer(Mesh *pm, Real thickness) {
     const auto &block = size(m);
     const Real z = CellCenterX(k-in.ks, in.nx3, block.x3min, block.x3max);
     const Real s = fmin(1.0, fmax(0.0, (thickness + dz - (z-lower_z))/(2*dz)));
-    if (s > 0.0) trml::InsertColdMaterial(u, m, k, j, i, scalar, gm1, cold, s*s*(3-2*s));
+    if (s > 0.0) {
+      trml::InsertColdMaterial(u, m, k, j, i, scalar, gm1, cold, s*s*(3-2*s),
+                              preserve_momentum);
+    }
   });
 }
 }  // namespace
@@ -207,7 +210,9 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       user_bcs_func = ThermalZBoundaries;
     }
     if (!pin->GetOrAddBoolean("problem", "trml_bottom_layer_inserted", false)) {
-      InsertBottomLayer(pm, pin->GetReal("problem", "trml_layer_thickness"));
+      const bool preserve_momentum =
+          pin->GetOrAddBoolean("problem", "trml_seed_preserve_momentum", true);
+      InsertBottomLayer(pm, pin->GetReal("problem", "trml_layer_thickness"), preserve_momentum);
       pin->SetBoolean("problem", "trml_bottom_layer_inserted", true);
       if (global_variable::my_rank == 0) {
         std::cout << "Inserted TRML bottom layer at t=" << pm->time << std::endl;

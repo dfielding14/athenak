@@ -107,7 +107,8 @@ inline void ConfigureCooling(ProblemGenerator *pgen, ParameterInput *pin,
 
 KOKKOS_INLINE_FUNCTION
 void InsertColdMaterial(const DvceArray5D<Real> &u, int m, int k, int j, int i,
-                        int scalar, Real gm1, Real temperature_cold, Real weight) {
+                        int scalar, Real gm1, Real temperature_cold, Real weight,
+                        bool preserve_momentum = false) {
   const Real rho = u(m, IDN, k, j, i);
   const Real kinetic = 0.5*(SQR(u(m, IM1, k, j, i)) + SQR(u(m, IM2, k, j, i)) +
                             SQR(u(m, IM3, k, j, i)))/rho;
@@ -115,12 +116,14 @@ void InsertColdMaterial(const DvceArray5D<Real> &u, int m, int k, int j, int i,
   const Real seed = weight*gm1*eint/temperature_cold;
   const Real density = (1.0-weight)*rho + seed;
   const Real ratio = density/rho;
-  // Preserve pressure and each velocity component while replacing the gas.
   u(m, IDN, k, j, i) = density;
-  u(m, IM1, k, j, i) *= ratio;
-  u(m, IM2, k, j, i) *= ratio;
-  u(m, IM3, k, j, i) *= ratio;
-  u(m, IEN, k, j, i) = eint + kinetic*ratio;
+  if (!preserve_momentum) {
+    u(m, IM1, k, j, i) *= ratio;
+    u(m, IM2, k, j, i) *= ratio;
+    u(m, IM3, k, j, i) *= ratio;
+  }
+  // Preserve thermal pressure using the kinetic energy of the seeded state.
+  u(m, IEN, k, j, i) = eint + (preserve_momentum ? kinetic/ratio : kinetic*ratio);
   u(m, scalar, k, j, i) = seed;
 }
 }  // namespace trml
